@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useToast } from '../context/ToastContext';
+import { isDemoModeActive } from '../services/api';
 
 export const MarketplaceLayout = () => {
   const { currentUser, isAuthenticated, isAdmin, logout } = useAuth();
@@ -488,7 +489,11 @@ export const MarketplaceLayout = () => {
           }}
         >
           <span>© {new Date().getFullYear()} RasanyaChips Official Store.</span>
-          <span>Pembayaran Aman • Stok Real-time Database</span>
+          <span>
+            {isDemoModeActive()
+              ? 'Mode Demo Preview (Penyimpanan Browser Lokal)'
+              : 'Pembayaran Aman • Stok Real-time Database'}
+          </span>
         </div>
       </footer>
     </div>

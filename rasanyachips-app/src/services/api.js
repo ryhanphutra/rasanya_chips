@@ -1,6 +1,15 @@
-const API_BASE = '/rasanyachips/api';
+import { handleDemoRequest } from './demoApi';
+
+const rawBase = import.meta.env.BASE_URL || '/';
+const normalizedBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+const API_BASE = import.meta.env.VITE_API_BASE || `${normalizedBase}api`;
 
 let csrfTokenCache = '';
+let demoFallbackActive = import.meta.env.VITE_DEMO_MODE === 'true';
+
+export function isDemoModeActive() {
+  return demoFallbackActive;
+}
 
 export function setCsrfToken(token) {
   if (typeof token === 'string' && token) {
@@ -13,22 +22,38 @@ export function getCsrfToken() {
 }
 
 async function ensureCsrfToken() {
-  if (csrfTokenCache) {
-    return csrfTokenCache;
+  if (demoFallbackActive) return 'demo-csrf';
+  if (csrfTokenCache) return csrfTokenCache;
+
+  try {
+    const res = await fetch(`${API_BASE}/auth/csrf`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      demoFallbackActive = true;
+      return 'demo-csrf';
+    }
+    const payload = await res.json().catch(() => null);
+    if (payload?.data?.csrfToken) {
+      csrfTokenCache = payload.data.csrfToken;
+    }
+  } catch {
+    demoFallbackActive = true;
+    return 'demo-csrf';
   }
-  const res = await fetch(`${API_BASE}/auth/csrf`, {
-    method: 'GET',
-    credentials: 'include',
-  });
-  const payload = await res.json().catch(() => null);
-  if (payload?.data?.csrfToken) {
-    csrfTokenCache = payload.data.csrfToken;
-  }
+
   return csrfTokenCache;
 }
 
 export async function apiRequest(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
+
+  if (demoFallbackActive) {
+    return handleDemoRequest(path, method, options.body);
+  }
+
   const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = { ...(options.headers || {}) };
 
@@ -38,22 +63,39 @@ export async function apiRequest(path, options = {}) {
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     const token = await ensureCsrfToken();
+    if (demoFallbackActive) {
+      return handleDemoRequest(path, method, options.body);
+    }
     if (token) {
       headers['X-CSRF-Token'] = token;
     }
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    method,
-    credentials: 'include',
-    headers,
-    body:
-      options.body === undefined
-        ? undefined
-        : isFormData
-          ? options.body
-          : JSON.stringify(options.body),
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: 'include',
+      headers,
+      body:
+        options.body === undefined
+          ? undefined
+          : isFormData
+            ? options.body
+            : JSON.stringify(options.body),
+    });
+  } catch {
+    // Jika backend PHP tidak tersedia (misalnya hosting statis/offline), aktifkan mode demo
+    demoFallbackActive = true;
+    return handleDemoRequest(path, method, options.body);
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    // Vercel static rewrite mengembalikan HTML (index.html) atau 404 plain text
+    demoFallbackActive = true;
+    return handleDemoRequest(path, method, options.body);
+  }
 
   const payload = await response.json().catch(() => null);
 
